@@ -162,9 +162,9 @@ def legend(name, c):
     x = c.legend_x
     pl = Plane(origin=(x, ENGRAVE, 0), x_dir=(1, 0, 0), z_dir=(0, -1, 0))
     if name == "L-MUTE":
-        spk = Polyline((-1.05, -.45), (-.45, -.45), (.45, -1.05), (.45, 1.05), (-.45, .45), (-1.05, .45), close=True)
-        ring = make_face(spk) - offset(make_face(spk), -0.36)
-        ring += make_face(Polyline((-1.25, .95), (-.98, 1.22), (1.35, -.95), (1.08, -1.22), close=True))
+        # solid speaker crossed by one raised line: the original's outline icon would close up at this size
+        spk = make_face(Polyline((-1.60, -.65), (-.55, -.65), (.95, -1.50), (.95, 1.50), (-.55, .65), (-1.60, .65), close=True))
+        ring = spk - Rot(0, 0, -45) * Rectangle(6, 0.48)
         return extrude(pl * ring, amount=2)
     word = name[2:]
     size, gap = 3.55, 0.50
