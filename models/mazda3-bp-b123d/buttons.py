@@ -16,7 +16,7 @@ Where the numbers come from (no factory drawing exists):
   [D] design choice
 """
 import math, pathlib, sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from build123d import *
 
 OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
@@ -31,6 +31,19 @@ class Clip:
     barb: float           # lower hook: overhang past the neck
     barb_up: float        # upper hook; smaller at the sloping tip, where the prong is short
     skin: float           # front wall the prongs grow from
+
+
+@dataclass
+class Hook:
+    """Strong variant: one thick hook per window instead of two prongs. Wide root inside the cap, narrow in the window."""
+    x: float
+    width: float          # in the window
+    root: tuple           # x0, x1 at the front wall; limited by the rocker's pegs
+    side: int             # +1 catches the upper ledge, -1 the lower one; the two ends oppose each other
+    t_root: float
+    t_tip: float
+    barb: float
+    skin: float
 
 
 @dataclass
@@ -74,7 +87,13 @@ INNER = Cap(              # SOURCE / CANCEL
     frame=(5.80, 19.80, 3.75, 1.50), well=(7.0, 18.0, 2.80),
     pads=(), legend_x=12.0)
 
+STRONG = {
+    "OUTER": (Hook(3.50, 1.8, (2.30, 5.30), -1, 1.35, 1.15, 0.50, 1.05), Hook(25.55, 1.6, (24.75, 27.15), 1, 1.35, 1.15, 0.55, 1.05)),
+    "INNER": (Hook(2.55, 1.8, (1.70, 4.40), 1, 1.70, 1.45, 0.55, 1.20), Hook(20.60, 1.6, (19.30, 21.80), -1, 1.70, 1.45, 0.55, 1.20))}
+FLARE = 0.40              # root fillet on the inner side of a hook
+
 NAMES = {"L-MUTE": OUTER, "L-SOURCE": INNER, "R-CANCEL": INNER, "R-RES": OUTER}
+NAMES |= {n + "-strong": replace(c, clips=STRONG["OUTER" if c is OUTER else "INNER"]) for n, c in NAMES.items()}
 FONT = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"   # stems ~0.5 mm; regular Arial closes up in the slicer
 
 
@@ -137,6 +156,25 @@ def prong(c, k, barb):
     return Pos(k.x - k.width / 2, 0, 0) * extrude(f, amount=k.width, dir=(1, 0, 0))
 
 
+def plan(c, k, grow=0.0):
+    """Hook seen from above: root width at the front wall, window width from just before the back plane."""
+    a, b, y = k.x - k.width / 2 - grow, k.x + k.width / 2 + grow, c.depth - 0.25
+    p = Polyline((k.root[0] - grow, -1), (k.root[1] + grow, -1), (k.root[1] + grow, k.skin + 0.6), (b, y), (b, 20), (a, 20),
+                 (a, y), (k.root[0] - grow, k.skin + 0.6), close=True)
+    return Pos(0, 0, -5) * extrude(make_face(p), amount=10, dir=(0, 0, 1))
+
+
+def hook(c, k):
+    n, b = NECK / 2, NECK / 2 + k.barb
+    y0, a = k.skin - 0.40, c.catch + PLAY
+    t, i = a + HOOK, n - k.t_tip
+    pts = [(y0, n - k.t_root - FLARE), (k.skin, n - k.t_root - FLARE), (k.skin + 0.9, n - k.t_root), (a, i), (t - 0.2, i),
+           (t, i + 0.2), (t, n - 0.25), (a + 0.40, b), (a + 0.05, b), (a, b - 0.05), (a, n), (y0, n)]
+    f = make_face(Plane.YZ * Polyline(*pts, close=True))
+    h = (Pos(-5, 0, 0) * extrude(f, amount=45, dir=(1, 0, 0))) & plan(c, k)
+    return h if k.side > 0 else mirror(h, about=Plane.XY)
+
+
 def cap(c, wrap):
     m = body_inner(c) if wrap else body_outer(c)
     whole = m
@@ -148,14 +186,15 @@ def cap(c, wrap):
     for a, b in c.pegs:
         m -= box(a, b, c.depth - PEG_DEPTH, back, PEG_H) - (whole - Pos(0, 0.90, 0) * whole)   # 0.90: the bend of SOURCE starts over its peg
     for k in c.clips:
+        strong = isinstance(k, Hook)
         w = k.width / 2 + RELIEF
         # everything deeper than `skin` behind the real front surface, open above and below
-        rel = box(k.x - w, k.x + w, -1, back, 10)
+        rel = plan(c, k, RELIEF) & box(-5, 40, -1, back, 10) if strong else box(k.x - w, k.x + w, -1, back, 10)
         # lid: without it the relief shows as a notch in the top edge
-        rel -= box(k.x - w - 1, k.x + w + 1, -1, c.depth - 0.6, 4, NECK / 2 + LID_GAP + 2)
+        rel -= box(k.x - w - 4, k.x + w + 4, -1, c.depth - 0.6, 4, NECK / 2 + LID_GAP + 2)
         m -= rel - (whole - Pos(0, k.skin, 0) * whole)
     for k in c.clips:
-        for q in (prong(c, k, k.barb_up), mirror(prong(c, k, k.barb), about=Plane.XY)):
+        for q in (hook(c, k),) if isinstance(k, Hook) else (prong(c, k, k.barb_up), mirror(prong(c, k, k.barb), about=Plane.XY)):
             # the root overlap must never poke through the front
             m += (q & whole) + (q & box(-5, 40, c.depth - 0.2, 20, 10))
     for x in c.pads:
@@ -167,12 +206,12 @@ def cap(c, wrap):
 def legend(name, c):
     x = c.legend_x
     pl = Plane(origin=(x, ENGRAVE, 0), x_dir=(1, 0, 0), z_dir=(0, -1, 0))
-    if name == "L-MUTE":
+    if name.startswith("L-MUTE"):
         # solid speaker and a cross: the original's outline with a slash does not survive a 0.4 nozzle (v1 read as "<")
         spk = make_face(Polyline((-2.35, -.70), (-1.35, -.70), (.05, -1.50), (.05, 1.50), (-1.35, .70), (-2.35, .70), close=True))
         x_ = sum((Pos(1.65, 0) * Rot(0, 0, a) * Rectangle(2.5, 0.55) for a in (45, -45)), Sketch())
         return extrude(pl * (Sketch() + spk + x_), amount=2)
-    word = name[2:]
+    word = name[2:].split("-")[0]
     size, gap = 3.40, 0.50
     if word == "RES": size = 3.2
     glyphs = [Text(ch, font_size=size, font_path=FONT, align=None) for ch in word]
@@ -190,19 +229,20 @@ def legend(name, c):
 def support_boxes(name):
     """Where the slicer may put support: under the prongs, and under the long shelf of SOURCE/CANCEL."""
     c = NAMES[name]
-    b = [(k.x - k.width / 2 - .2, k.x + k.width / 2 + .2, k.skin + .2, c.catch + PLAY + HOOK + .3) for k in c.clips]
-    if c is INNER:
+    ext = lambda k: k.root if isinstance(k, Hook) else (k.x - k.width / 2, k.x + k.width / 2)
+    b = [(ext(k)[0] - .2, ext(k)[1] + .2, k.skin + .2, c.catch + PLAY + HOOK + .3) for k in c.clips]
+    if c.height == INNER.height:
         b.append((c.frame[0], c.frame[1] - .4, c.depth - c.frame[3] + .15, c.depth + .4))
     if name.startswith("R"):
         b = [(-x1, -x0, y0, y1) for x0, x1, y0, y1 in b]
     h = c.height / 2
-    top = [0.9] * len(c.clips) + [h]           # stop below the lid: its short bridge must not get support on the prong
+    top = [-1.2 if getattr(k, "side", 1) < 0 else 0.9 for k in c.clips] + [h]           # stop below the lid: its short bridge must not get support on the prong
     return [((x0, y0, -h), (x1, y1, t)) for (x0, x1, y0, y1), t in zip(b, top)]
 
 
 def build(name):
     c = NAMES[name]
-    m = cap(c, c is INNER)
+    m = cap(c, c.height == INNER.height)
     if name.startswith("R"):
         m = mirror(m, about=Plane.YZ)
         c = Cap(**{**c.__dict__, "legend_x": -c.legend_x})
@@ -217,7 +257,7 @@ def build(name):
 
 def front_y(c, x, z):
     """Front surface of the MUTE/RES tip (same construction as body_outer)."""
-    if c is INNER:
+    if c.height == INNER.height:
         return 0.0
     u = x - (-0.70 + 2.2 * (z + c.height / 2) / c.height)
     if u >= 4.35: return 0.0
@@ -240,10 +280,33 @@ def report():
             assert NECK - 2 * k.t_tip > tot, "prongs would touch before clearing the ledge"
 
 
+def report_strong():
+    """Tapered-beam integral: root strain that gives the needed deflection at the hook, and pull-out bending strength."""
+    for n, c, ks in (("MUTE/RES", OUTER, STRONG["OUTER"]), ("SOURCE/CANCEL", INNER, STRONG["INNER"])):
+        for k in ks:
+            z = 0.9 * k.side
+            y0 = k.skin + front_y(c, k.x, z)
+            y1, e, L = c.catch + PLAY + .2, c.depth - .25, 0
+            L = y1 - y0
+            N, worst, comp = 400, 0, 0
+            for i in range(N):
+                u = L * (i + .5) / N; y = y0 + u
+                t = k.t_root + (k.t_tip - k.t_root) * u / L + max(0, FLARE * (1 - u / .9))
+                q = min(1, max(0, (y - k.skin - .6) / (e - k.skin - .6)))
+                w = (k.root[1] - k.root[0]) * (1 - q) + k.width * q
+                m = L - u
+                comp += m * m / (w * t ** 3 / 12) * L / N
+                worst = max(worst, m * t / 2 / (w * t ** 3 / 12))
+            d = NECK / 2 + k.barb - 2.85 / 2
+            print(f"  strong {n:13s} x={k.x:5.2f} side {k.side:+d} L {L:.2f} d {d:.2f}: strain {d * worst / comp:.1%}, force at the ledge {1800 * d / comp:.0f} N (E 1.8 GPa)")
+            assert NECK / 2 - k.t_tip - d > -2.85 / 2 + .1, "no room to bend"
+
+
 def write_plate(path):
-    """One Orca/Bambu project: four objects, each with its support enforcers."""
+    """One Orca/Bambu project: v2 prongs in the back half of the plate, strong hooks in the front half; eight objects, each with its support enforcers."""
     import trimesh, zipfile
-    pos = {"L-MUTE": (62, 104), "R-RES": (118, 104), "L-SOURCE": (62, 80), "R-CANCEL": (118, 80)}
+    pos = {"L-MUTE": (62, 104), "R-RES": (118, 104), "L-SOURCE": (62, 84), "R-CANCEL": (118, 84)}
+    pos = {n: (x, y + 18) for n, (x, y) in pos.items()} | {n + "-strong": (x, y - 32) for n, (x, y) in pos.items()}
     res, items, conf, i = "", "", "", 1
     for n, (px, py) in pos.items():
         m = trimesh.load(OUT / f"{n}.stl")
@@ -278,6 +341,7 @@ if __name__ == "__main__":
     import trimesh
     OUT.mkdir(parents=True, exist_ok=True)
     report()
+    report_strong()
     for n in sys.argv[2:] or NAMES:
         s = build(n)
         export_step(s, str(OUT / f"{n}.step"))
