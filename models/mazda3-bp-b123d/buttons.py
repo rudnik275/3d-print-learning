@@ -11,6 +11,8 @@ Right spoke = mirror image with its own legends.
 Where the numbers come from (no factory drawing exists):
   [S] August STL set steering-buttons-petg (hand-measured outline and catch depth)
   [P] ratios on the photos of the open sockets (reddit r/mazda3 1xgafj8, 1m1rykw)
+  [M] v2: several photos of the open sockets with an ISO ID-1 card (85.60 mm) for scale, solved together, about
+      +-0.3 mm along X; the length of the printed v1 cap in place agrees with the card within 2 %
   [D] design choice
 """
 import math, pathlib, sys
@@ -50,28 +52,30 @@ PLAY = 0.10               # added to catch so the hook can click past the ledge 
 SKIN = 1.25               # plastic left in front of every pocket; 0.85 = two lines under the legend [D]
 RELIEF = 0.30             # side gap prong - body [D]
 PAD = 0.25                # [S] the measured part stood on 0.25-0.3 ribs
+LEFT = 0.55               # SOURCE/CANCEL end at mid height; at 0 it hung over the slit [M]
 PEG_H = 2.80              # peg is ~1.6 with a ~2.2 collar [P]
 PEG_DEPTH = 3.00          # [S]
-ENGRAVE = 0.40
+ENGRAVE = 0.50
+LID_GAP = 0.40            # air between the upper prong and the lid that hides its relief [D]
 EDGE_R = 0.45
 
 OUTER = Cap(              # MUTE / RES
     height=4.20, depth=4.10, catch=6.10,
-    clips=(Clip(3.50, 1.3, 0.75, 0.65, 0.475, 0.30, 1.30),
-           Clip(25.55, 1.7, 0.85, 0.70, 0.55, 0.55, 1.35)),
-    pegs=((4.40, 8.25), (20.75, 24.50)),
-    frame=(12.1, 20.0, 3.20, 1.20), well=(12.9, 19.0, 2.60),
-    pads=(10.2,), legend_x=15.8)
+    clips=(Clip(3.50, 1.6, 0.80, 0.65, 0.50, 0.40, 1.30),
+           Clip(25.55, 1.6, 0.85, 0.70, 0.55, 0.55, 1.35)),
+    pegs=((4.60, 9.30), (20.40, 25.00)),       # [M] pegs at 7.65 and 23.6; v1 ended at 8.25 and the peg pushed the cap right
+    frame=(11.9, 20.5, 3.20, 1.20), well=(12.9, 19.0, 2.60),
+    pads=(10.6,), legend_x=15.3)
 INNER = Cap(              # SOURCE / CANCEL
     height=4.85, depth=4.40, catch=7.20,
-    clips=(Clip(2.50, 1.8, 0.95, 0.75, 0.55, 0.55, 1.60),
-           Clip(20.80, 1.8, 0.95, 0.75, 0.55, 0.55, 1.90)),
-    pegs=((3.60, 6.60), (21.90, 24.70)),
-    frame=(6.10, 19.80, 3.75, 1.50), well=(7.0, 18.0, 2.80),
+    clips=(Clip(2.55, 1.6, 0.95, 0.75, 0.55, 0.55, 1.60),
+           Clip(20.60, 1.5, 0.95, 0.75, 0.55, 0.55, 1.90)),   # narrow: window spacing is known to +-0.5 only [M]
+    pegs=((3.60, 7.10), (21.60, 24.70)),       # [M] left peg at 5.75
+    frame=(5.80, 19.80, 3.75, 1.50), well=(7.0, 18.0, 2.80),
     pads=(), legend_x=12.0)
 
 NAMES = {"L-MUTE": OUTER, "L-SOURCE": INNER, "R-CANCEL": INNER, "R-RES": OUTER}
-FONT = "/System/Library/Fonts/Supplemental/Arial.ttf"
+FONT = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"   # stems ~0.5 mm; regular Arial closes up in the slicer
 
 
 def box(x0, x1, y0, y1, h, z=0.0):
@@ -91,7 +95,7 @@ def body_outer(c):
 
     def prof(z, d):
         k = (z + h) / c.height
-        tip, end = 0.15 + 2.2 * k + 0.8 * k ** 8 + 0.35 * (1 - k) ** 10, 28.10 + 0.8 * k  # both corners of the tip rounded
+        tip, end = -0.70 + 2.2 * k + 0.8 * k ** 8 + 0.35 * (1 - k) ** 10, 28.05 + 0.6 * k  # both corners of the tip rounded
         q = d * 0.75
         a, m, f = (tip + 2.75 + q, 0.85 + q), (tip + 3.48 + q * .6, 0.25 + d * .9), (tip + 4.35, d)
         e = Polyline(f, (end - .25 , d), (end, d + .25), (end, c.depth), (tip, c.depth), a)
@@ -108,13 +112,13 @@ def body_inner(c):
     def prof(z, d):
         s = 0.18 * z       # both ends lean the same way
         p = lambda x, y: (x + s, y)
-        outer = Spline(p(22.3, d), p(25.0 - .35 * d, 0.95 + .94 * d), p(28.6 - .86 * d, 5.10 + .5 * d), p(29.95 - d, 10.9),
+        outer = Spline(p(22.3, d), p(24.8 - .35 * d, 0.90 + .94 * d), p(27.8 - .86 * d, 5.10 + .5 * d), p(29.15 - d, 10.9),
                        tangents=((1, 0), (0.12, 1)))
-        inner = Spline(p(28.35, 11.0), p(27.05, 6.6), p(24.5, c.depth),
+        inner = Spline(p(27.65, 11.0), p(26.35, 6.6), p(24.5, c.depth),
                        tangents=((-0.12, -1), (-1, -0.35)))
-        e = Polyline(p(24.5, c.depth), p(0, c.depth), p(0, d + .25), p(.25, d), p(22.3, d))
+        e = Polyline(p(24.5, c.depth), p(LEFT, c.depth), p(LEFT, d + .25), p(LEFT + .25, d), p(22.3, d))
         e += outer
-        e += Line(p(29.95 - d, 10.9), p(28.35, 11.0))
+        e += Line(p(29.15 - d, 10.9), p(27.65, 11.0))
         e += inner
         return Pos(0, 0, z) * make_face(e)
 
@@ -142,11 +146,13 @@ def cap(c, wrap):
     x0, x1, wh = c.well
     m -= box(x0, x1, SKIN, back, wh)
     for a, b in c.pegs:
-        m -= box(a, b, c.depth - PEG_DEPTH, back, PEG_H) - (whole - Pos(0, SKIN, 0) * whole)
+        m -= box(a, b, c.depth - PEG_DEPTH, back, PEG_H) - (whole - Pos(0, 0.90, 0) * whole)   # 0.90: the bend of SOURCE starts over its peg
     for k in c.clips:
         w = k.width / 2 + RELIEF
         # everything deeper than `skin` behind the real front surface, open above and below
         rel = box(k.x - w, k.x + w, -1, back, 10)
+        # lid: without it the relief shows as a notch in the top edge
+        rel -= box(k.x - w - 1, k.x + w + 1, -1, c.depth - 0.6, 4, NECK / 2 + LID_GAP + 2)
         m -= rel - (whole - Pos(0, k.skin, 0) * whole)
     for k in c.clips:
         for q in (prong(c, k, k.barb_up), mirror(prong(c, k, k.barb), about=Plane.XY)):
@@ -162,12 +168,12 @@ def legend(name, c):
     x = c.legend_x
     pl = Plane(origin=(x, ENGRAVE, 0), x_dir=(1, 0, 0), z_dir=(0, -1, 0))
     if name == "L-MUTE":
-        # solid speaker crossed by one raised line: the original's outline icon would close up at this size
-        spk = make_face(Polyline((-1.60, -.65), (-.55, -.65), (.95, -1.50), (.95, 1.50), (-.55, .65), (-1.60, .65), close=True))
-        ring = spk - Rot(0, 0, -45) * Rectangle(6, 0.48)
-        return extrude(pl * ring, amount=2)
+        # solid speaker and a cross: the original's outline with a slash does not survive a 0.4 nozzle (v1 read as "<")
+        spk = make_face(Polyline((-2.35, -.70), (-1.35, -.70), (.05, -1.50), (.05, 1.50), (-1.35, .70), (-2.35, .70), close=True))
+        x_ = sum((Pos(1.65, 0) * Rot(0, 0, a) * Rectangle(2.5, 0.55) for a in (45, -45)), Sketch())
+        return extrude(pl * (Sketch() + spk + x_), amount=2)
     word = name[2:]
-    size, gap = 3.55, 0.50
+    size, gap = 3.40, 0.50
     if word == "RES": size = 3.2
     glyphs = [Text(ch, font_size=size, font_path=FONT, align=None) for ch in word]
     total = sum(g.bounding_box().size.X for g in glyphs) + gap * (len(word) - 1)
@@ -190,7 +196,8 @@ def support_boxes(name):
     if name.startswith("R"):
         b = [(-x1, -x0, y0, y1) for x0, x1, y0, y1 in b]
     h = c.height / 2
-    return [((x0, y0, -h), (x1, y1, h)) for x0, x1, y0, y1 in b]
+    top = [0.9] * len(c.clips) + [h]           # stop below the lid: its short bridge must not get support on the prong
+    return [((x0, y0, -h), (x1, y1, t)) for (x0, x1, y0, y1), t in zip(b, top)]
 
 
 def build(name):
@@ -212,7 +219,7 @@ def front_y(c, x, z):
     """Front surface of the MUTE/RES tip (same construction as body_outer)."""
     if c is INNER:
         return 0.0
-    u = x - (0.15 + 2.2 * (z + c.height / 2) / c.height)
+    u = x - (-0.70 + 2.2 * (z + c.height / 2) / c.height)
     if u >= 4.35: return 0.0
     if u >= 2.75: return 0.85 * ((4.35 - u) / 1.6) ** 2
     return 0.85 + (2.75 - u) / 2.75 * (c.depth - 0.85)
