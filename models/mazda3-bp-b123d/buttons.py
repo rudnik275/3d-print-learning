@@ -1,0 +1,282 @@
+# /// script
+# requires-python = ">=3.11,<3.14"
+# dependencies = ["build123d", "trimesh", "numpy", "networkx", "scipy", "lxml"]
+# ///
+"""Mazda 3 BP (2020) steering-wheel button caps, build123d. mm.
+
+Driver's view of the LEFT spoke: X right, Y into the wheel (front face Y=0), Z up.
+Right spoke = mirror image with its own legends.
+    uv run buttons.py [outdir]
+
+Where the numbers come from (no factory drawing exists):
+  [S] August STL set steering-buttons-petg (hand-measured outline and catch depth)
+  [P] ratios on the photos of the open sockets (reddit r/mazda3 1xgafj8, 1m1rykw)
+  [D] design choice
+"""
+import math, pathlib, sys
+from dataclasses import dataclass
+from build123d import *
+
+OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
+
+
+@dataclass
+class Clip:
+    x: float              # window centre [S], checked by [P]
+    width: float          # window is ~2.2 wide [P]
+    t_root: float
+    t_tip: float
+    barb: float           # lower hook: overhang past the neck
+    barb_up: float        # upper hook; smaller at the sloping tip, where the prong is short
+    skin: float           # front wall the prongs grow from
+
+
+@dataclass
+class Cap:
+    height: float         # channel minus clearance
+    depth: float          # front face to back plane [S]
+    catch: float          # front face to the hook's holding face [S]
+    clips: tuple
+    pegs: tuple           # (x0, x1) relief for the rocker's locating pegs [P]
+    frame: tuple          # x0, x1, height, depth: relief for the light window rim [P]
+    well: tuple           # x0, x1, height: light well up to SKIN behind the legend
+    pads: tuple           # x of the anti-rattle pads
+    legend_x: float
+
+
+NECK = 2.60               # both prongs together; narrow part of the window ~2.85 [P], [S] RES
+HOOK = 1.00               # hook length past the holding face [S]
+PLAY = 0.10               # added to catch so the hook can click past the ledge [D]
+SKIN = 1.25               # plastic left in front of every pocket; 0.85 = two lines under the legend [D]
+RELIEF = 0.30             # side gap prong - body [D]
+PAD = 0.25                # [S] the measured part stood on 0.25-0.3 ribs
+PEG_H = 2.80              # peg is ~1.6 with a ~2.2 collar [P]
+PEG_DEPTH = 3.00          # [S]
+ENGRAVE = 0.40
+EDGE_R = 0.45
+
+OUTER = Cap(              # MUTE / RES
+    height=4.20, depth=4.10, catch=6.10,
+    clips=(Clip(3.50, 1.3, 0.75, 0.65, 0.475, 0.30, 1.30),
+           Clip(25.55, 1.7, 0.85, 0.70, 0.55, 0.55, 1.35)),
+    pegs=((4.40, 8.25), (20.75, 24.50)),
+    frame=(12.1, 20.0, 3.20, 1.20), well=(12.9, 19.0, 2.60),
+    pads=(10.2,), legend_x=15.8)
+INNER = Cap(              # SOURCE / CANCEL
+    height=4.85, depth=4.40, catch=7.20,
+    clips=(Clip(2.50, 1.8, 0.95, 0.75, 0.55, 0.55, 1.60),
+           Clip(20.80, 1.8, 0.95, 0.75, 0.55, 0.55, 1.90)),
+    pegs=((3.60, 6.60), (21.90, 24.70)),
+    frame=(6.10, 19.80, 3.75, 1.50), well=(7.0, 18.0, 2.80),
+    pads=(), legend_x=12.0)
+
+NAMES = {"L-MUTE": OUTER, "L-SOURCE": INNER, "R-CANCEL": INNER, "R-RES": OUTER}
+FONT = "/System/Library/Fonts/Supplemental/Arial.ttf"
+
+
+def box(x0, x1, y0, y1, h, z=0.0):
+    return Pos((x0 + x1) / 2, (y0 + y1) / 2, z) * Box(x1 - x0, y1 - y0, h)
+
+
+def levels(h):
+    """Z stations and how far the front edge is rolled in there (radius EDGE_R)."""
+    r, n = EDGE_R, 6
+    roll = [(h - r + r * math.sin(i * math.pi / 2 / n), r - r * math.cos(i * math.pi / 2 / n)) for i in range(n + 1)]
+    return [(-z, d) for z, d in reversed(roll)] + roll
+
+
+def body_outer(c):
+    """Tip on the left rolls back into the bezel; right end leans like '/'."""
+    h = c.height / 2
+
+    def prof(z, d):
+        k = (z + h) / c.height
+        tip, end = 0.15 + 2.2 * k + 0.8 * k ** 8 + 0.35 * (1 - k) ** 10, 28.10 + 0.8 * k  # both corners of the tip rounded
+        q = d * 0.75
+        a, m, f = (tip + 2.75 + q, 0.85 + q), (tip + 3.48 + q * .6, 0.25 + d * .9), (tip + 4.35, d)
+        e = Polyline(f, (end - .25 , d), (end, d + .25), (end, c.depth), (tip, c.depth), a)
+        e += ThreePointArc(a, m, f)
+        return Pos(0, 0, z) * make_face(e)
+
+    return loft([prof(z, d) for z, d in levels(h)], ruled=True)
+
+
+def body_inner(c):
+    """Flat front, then the return around the spoke's shoulder."""
+    h = c.height / 2
+
+    def prof(z, d):
+        s = 0.18 * z       # both ends lean the same way
+        p = lambda x, y: (x + s, y)
+        outer = Spline(p(22.3, d), p(25.0 - .35 * d, 0.95 + .94 * d), p(28.6 - .86 * d, 5.10 + .5 * d), p(29.95 - d, 10.9),
+                       tangents=((1, 0), (0.12, 1)))
+        inner = Spline(p(28.35, 11.0), p(27.05, 6.6), p(24.5, c.depth),
+                       tangents=((-0.12, -1), (-1, -0.35)))
+        e = Polyline(p(24.5, c.depth), p(0, c.depth), p(0, d + .25), p(.25, d), p(22.3, d))
+        e += outer
+        e += Line(p(29.95 - d, 10.9), p(28.35, 11.0))
+        e += inner
+        return Pos(0, 0, z) * make_face(e)
+
+    return loft([prof(z, d) for z, d in levels(h)], ruled=True)
+
+
+def prong(c, k, barb):
+    """Upper prong, YZ profile extruded across the window. Root sits in the relief's front wall."""
+    n, b = NECK / 2, NECK / 2 + barb
+    y0 = k.skin - 0.40
+    a = c.catch + PLAY
+    t = a + HOOK
+    pts = [(y0, n - k.t_root), (a, n - k.t_tip), (t - 0.15, n - k.t_tip), (t, n - k.t_tip + 0.15),
+           (t, n - 0.20), (a + 0.40, b), (a + 0.05, b), (a, b - 0.05), (a, n), (y0, n)]
+    f = make_face(Plane.YZ * Polyline(*pts, close=True))
+    return Pos(k.x - k.width / 2, 0, 0) * extrude(f, amount=k.width, dir=(1, 0, 0))
+
+
+def cap(c, wrap):
+    m = body_inner(c) if wrap else body_outer(c)
+    whole = m
+    back = c.depth + 0.5
+    x0, x1, fh, fd = c.frame
+    m -= box(x0, x1, c.depth - fd, back, fh)
+    x0, x1, wh = c.well
+    m -= box(x0, x1, SKIN, back, wh)
+    for a, b in c.pegs:
+        m -= box(a, b, c.depth - PEG_DEPTH, back, PEG_H) - (whole - Pos(0, SKIN, 0) * whole)
+    for k in c.clips:
+        w = k.width / 2 + RELIEF
+        # everything deeper than `skin` behind the real front surface, open above and below
+        rel = box(k.x - w, k.x + w, -1, back, 10)
+        m -= rel - (whole - Pos(0, k.skin, 0) * whole)
+    for k in c.clips:
+        for q in (prong(c, k, k.barb_up), mirror(prong(c, k, k.barb), about=Plane.XY)):
+            # the root overlap must never poke through the front
+            m += (q & whole) + (q & box(-5, 40, c.depth - 0.2, 20, 10))
+    for x in c.pads:
+        for s in (1, -1):
+            m += box(x - 1, x + 1, c.depth - 0.2, c.depth + PAD, 0.9, s * (c.height / 2 - 0.65))
+    return m
+
+
+def legend(name, c):
+    x = c.legend_x
+    pl = Plane(origin=(x, ENGRAVE, 0), x_dir=(1, 0, 0), z_dir=(0, -1, 0))
+    if name == "L-MUTE":
+        spk = Polyline((-1.05, -.45), (-.45, -.45), (.45, -1.05), (.45, 1.05), (-.45, .45), (-1.05, .45), close=True)
+        ring = make_face(spk) - offset(make_face(spk), -0.36)
+        ring += make_face(Polyline((-1.25, .95), (-.98, 1.22), (1.35, -.95), (1.08, -1.22), close=True))
+        return extrude(pl * ring, amount=2)
+    word = name[2:]
+    size, gap = 3.55, 0.50
+    if word == "RES": size = 3.2
+    glyphs = [Text(ch, font_size=size, font_path=FONT, align=None) for ch in word]
+    total = sum(g.bounding_box().size.X for g in glyphs) + gap * (len(word) - 1)
+    pos, out = -total / 2, None
+    hh = glyphs[0].bounding_box()
+    for g in glyphs:
+        bb = g.bounding_box()
+        s = extrude(pl * (Pos(pos - bb.min.X, -(bb.min.Y + bb.max.Y) / 2) * g), amount=2)
+        pos += bb.size.X + gap
+        out = s if out is None else out + s
+    return out
+
+
+def support_boxes(name):
+    """Where the slicer may put support: under the prongs, and under the long shelf of SOURCE/CANCEL."""
+    c = NAMES[name]
+    b = [(k.x - k.width / 2 - .2, k.x + k.width / 2 + .2, k.skin + .2, c.catch + PLAY + HOOK + .3) for k in c.clips]
+    if c is INNER:
+        b.append((c.frame[0], c.frame[1] - .4, c.depth - c.frame[3] + .15, c.depth + .4))
+    if name.startswith("R"):
+        b = [(-x1, -x0, y0, y1) for x0, x1, y0, y1 in b]
+    h = c.height / 2
+    return [((x0, y0, -h), (x1, y1, h)) for x0, x1, y0, y1 in b]
+
+
+def build(name):
+    c = NAMES[name]
+    m = cap(c, c is INNER)
+    if name.startswith("R"):
+        m = mirror(m, about=Plane.YZ)
+        c = Cap(**{**c.__dict__, "legend_x": -c.legend_x})
+    m = m - legend(name, c)
+    s = m.solids()
+    assert len(s) == 1, (name, [round(q.volume, 3) for q in s])
+    s = s[0]
+    assert s.is_valid, name
+    s.label = name
+    return s
+
+
+def front_y(c, x, z):
+    """Front surface of the MUTE/RES tip (same construction as body_outer)."""
+    if c is INNER:
+        return 0.0
+    u = x - (0.15 + 2.2 * (z + c.height / 2) / c.height)
+    if u >= 4.35: return 0.0
+    if u >= 2.75: return 0.85 * ((4.35 - u) / 1.6) ** 2
+    return 0.85 + (2.75 - u) / 2.75 * (c.depth - 0.85)
+
+
+def report():
+    print("prong bending past a 2.85 mm ledge, straight-beam estimate 1.5*t*d/L^2 (mean L | shortest side):")
+    print(f"  August STL t 0.60 L 2.25: {1.5 * 0.6 * 0.475 / 2.25 ** 2:.1%}")
+    for n, c in (("MUTE/RES", OUTER), ("SOURCE/CANCEL", INNER)):
+        for k in c.clips:
+            tot = 0
+            for side, barb, z in (("up", k.barb_up, 0.9), ("low", k.barb, -0.9)):
+                ls = [c.catch + PLAY + .2 - k.skin - front_y(c, k.x + e * k.width / 2, z) for e in (-1, 1)]
+                t, d = (k.t_root * 2 + k.t_tip) / 3, NECK / 2 + barb - 2.85 / 2
+                tot += d
+                f = lambda L: 1.5 * t * d / L ** 2
+                print(f"  {n:13s} x={k.x:5.2f} {side:3s} t {k.t_root}->{k.t_tip} L {sum(ls)/2:.2f} d {d:.2f}: {f(sum(ls)/2):.1%} | {f(min(ls)):.1%}")
+            assert NECK - 2 * k.t_tip > tot, "prongs would touch before clearing the ledge"
+
+
+def write_plate(path):
+    """One Orca/Bambu project: four objects, each with its support enforcers."""
+    import trimesh, zipfile
+    pos = {"L-MUTE": (62, 104), "R-RES": (118, 104), "L-SOURCE": (62, 80), "R-CANCEL": (118, 80)}
+    res, items, conf, i = "", "", "", 1
+    for n, (px, py) in pos.items():
+        m = trimesh.load(OUT / f"{n}.stl")
+        cx, cy = m.bounds.mean(axis=0)[:2]
+        parts = [("normal_part", n, m)] + [("support_enforcer", f"support {j+1}", trimesh.creation.box(bounds=b))
+                                           for j, b in enumerate(support_boxes(n))]
+        comp, pc = "", ""
+        for kind, label, q in parts:
+            v = q.vertices - [cx, cy, 0]
+            res += (f'<object id="{i}" type="model"><mesh><vertices>'
+                    + "".join('<vertex x="%.5f" y="%.5f" z="%.5f"/>' % tuple(p) for p in v) + "</vertices><triangles>"
+                    + "".join('<triangle v1="%d" v2="%d" v3="%d"/>' % tuple(f) for f in q.faces)
+                    + "</triangles></mesh></object>")
+            comp += f'<component objectid="{i}"/>'
+            pc += (f'<part id="{i}" subtype="{kind}"><metadata key="name" value="{label}"/>'
+                   '<metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/></part>')
+            i += 1
+        res += f'<object id="{i}" type="model"><components>{comp}</components></object>'
+        items += f'<item objectid="{i}" transform="1 0 0 0 1 0 0 0 1 {px} {py} {NAMES[n].height / 2}"/>'
+        conf += f'<object id="{i}"><metadata key="name" value="{n}"/><metadata key="extruder" value="1"/>{pc}</object>'
+        i += 1
+    head = '<?xml version="1.0" encoding="UTF-8"?>\n'
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", head + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>')
+        z.writestr("_rels/.rels", head + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
+        z.writestr("3D/3dmodel.model", head + '<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"><metadata name="Application">BambuStudio-02.05.00.00</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><resources>'
+                   + res + f"</resources><build>{items}</build></model>")
+        z.writestr("Metadata/model_settings.config", head + f"<config>{conf}</config>")
+
+
+if __name__ == "__main__":
+    import trimesh
+    OUT.mkdir(parents=True, exist_ok=True)
+    report()
+    for n in sys.argv[2:] or NAMES:
+        s = build(n)
+        export_step(s, str(OUT / f"{n}.step"))
+        export_stl(s, str(OUT / f"{n}.stl"), tolerance=0.01, angular_tolerance=0.1)
+        t = trimesh.load(OUT / f"{n}.stl")
+        assert t.is_volume and t.body_count == 1, n
+        print(n, t.extents.round(2), f"{t.volume:.0f} mm3 watertight")
+    if all((OUT / f"{n}.stl").exists() for n in NAMES):
+        write_plate(OUT / "plate.3mf")
