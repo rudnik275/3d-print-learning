@@ -1,0 +1,5 @@
+*.stl
+*.3mf
+*.png
+*.ply
+__pycache__/
