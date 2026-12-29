@@ -11,10 +11,9 @@ from build123d import Cylinder, Edge, Pos, Solid, Vertex, Wire, export_step
 
 import lamp
 
-CEILING = lamp.crown_ceiling()
+CEILING = 104.9
 a = np.arange(48) * 2 * np.pi / 48
-s = lamp.rows(0.1)
-s = s[s < lamp.S1 - 0.03]
+s = lamp.s_of(np.linspace(0, lamp.H - 0.01, 1200))
 skin = lamp.body(s[:, None], a[None])
 inside = skin - lamp.WALL * lamp.normal(s[:, None], a[None])
 
@@ -25,7 +24,7 @@ def section(col, z):
 
 
 zo = np.r_[0, 3, 7, 12, 18, 24, 30, 38, 47, 57, 67, 76, 84, 91, 96, 100, 103, 104.8, 105.8]
-zi = np.r_[lamp.FLANGE, 3.5, 7, 12, 18, 24, 30, 38, 47, 57, 67, 76, 84, 91, 96, 100, 102.3, CEILING]
+zi = np.r_[lamp.FLANGE, 3.5, 7, 12, 18, 24, 30, 38, 47, 57, 67, 76, 84, 91, 96, 100, 103, CEILING]
 outer = Solid.loft([section(skin, z) for z in zo] + [Vertex(lamp.APEX_X, 0, lamp.H)])
 inner = Solid.loft([section(inside, z) for z in zi])
 shade = outer - inner - Pos(0, 0, lamp.FLANGE / 2) * Cylinder(lamp.BORE / 2, lamp.FLANGE * 2)
